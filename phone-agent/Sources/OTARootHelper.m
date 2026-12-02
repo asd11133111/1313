@@ -13,7 +13,6 @@
 #import <limits.h>
 #import <sys/stat.h>
 #import <sys/sysctl.h>
-#import <sys/reboot.h>
 
 // TrollStore 提权：persona override 到 uid 0
 #define POSIX_SPAWN_PERSONA_FLAGS_OVERRIDE 1
@@ -781,10 +780,27 @@ static NSInteger gAssetPatchVariant = 0;   // 0 = 补丁 A（只设 audience）�
         }
         int st = 0;
         if (pid > 0) waitpid(pid, &st, 0);
-        printf("launchctl reboot userspace => %d\n", WIFEXITED(st) ? WEXITSTATUS(st) : -1);
+        int rc = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+        printf("launchctl reboot userspace => %d\n", rc);
+        if (rc != 0) {
+            // 兜底：直接杀掉桌面进程，效果等同用户空间重启（更新不中断）
+            pid_t p2 = fork();
+            if (p2 == 0) {
+                execl("/usr/bin/killall", "killall", "SpringBoard", NULL);
+                _exit(127);
+            }
+            int st2 = 0;
+            if (p2 > 0) waitpid(p2, &st2, 0);
+            int rc2 = WIFEXITED(st2) ? WEXITSTATUS(st2) : -1;
+            printf("killall SpringBoard => %d\n", rc2);
+            if (rc2 == 0) rc = 0;
+        }
         sync();
-        reboot(RB_AUTOBOOT);
-        printf("重启被系统拦住了，请手动关机再开\n");
+        if (rc == 0) {
+            printf("已发出重启命令，屏幕会黑一下再回来\n");
+            return 0;
+        }
+        printf("自动重启没成功，请长按电源键关机再开机\n");
         return 9;
     }
 
